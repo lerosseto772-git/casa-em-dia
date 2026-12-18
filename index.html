@@ -481,9 +481,9 @@ V.painel=()=>{
     ${pend.length?pend.slice(0,6).map(c=>{const venc=c.dia&&(mes+'-'+String(c.dia).padStart(2,'0'))<hoje;return `<div class="row nx"><span>${c.dia||'—'}</span><span style="flex:1">${esc(c.conta)}${venc?' <span class="tag bad">vencida</span>':''}</span><b>${R(c.valor)}</b></div>`}).join('')+`<p style="margin:8px 0 0"><a href="#contas">${pend.length>6?`Ver todas (${pend.length}) →`:'Marcar como pagas →'}</a></p>`:'<div class="empty">Nada pendente.</div>'}
   </section>
   <section class="panel full"><h3>Onde o dinheiro foi</h3>
-    <p class="small">Barra: gasto do mês. Traço preto: média dos meses anteriores${prev.length?` (${prev.length})`:''}. Traço laranja: meta. Vermelho: passou da meta.</p>
+    <p class="small">Barra: gasto do mês. Traço preto: média dos meses anteriores${prev.length?` (${prev.length})`:''}. Traço laranja: meta. Vermelho: passou da meta. <b>Toque numa categoria para ver as despesas.</b></p>
     ${linhas.length?linhas.map(([k,v])=>{const mt=metas[k]||0,md=med[k]||0,over=mt&&v>mt;
-      return `<div class="bar"><div>${esc(k)}${over?' <span class="tag bad">acima da meta</span>':(md&&v>md*1.2&&prev.length?' <span class="tag">↑ vs média</span>':'')}</div>
+      return `<div class="bar" data-cat="${esc(k)}" role="button" tabindex="0" aria-label="Ver despesas de ${esc(k)}"><div>${esc(k)}${over?' <span class="tag bad">acima da meta</span>':(md&&v>md*1.2&&prev.length?' <span class="tag">↑ vs média</span>':'')}</div>
       <div class="track"><div class="fill ${over?'over':''}" style="width:${v/mx*100}%"></div>${md?`<div class="tick" style="left:${md/mx*100}%" title="Média ${R(md)}"></div>`:''}${mt?`<div class="tick meta" style="left:${mt/mx*100}%" title="Meta ${R(mt)}"></div>`:''}</div>
       <div class="num">${R(v)}</div></div>`}).join(''):'<div class="empty">Nenhum gasto neste mês.</div>'}
   </section></div>`;
@@ -774,13 +774,62 @@ V.importar=()=>{
   $('#canc').onclick=()=>{imp={st:'idle'};render()};
 };
 
+/* ---------- filtros de Parcelamentos ---------- */
+let pf={q:'',card:'',cat:'',st:'ativas',ord:'fim'};
+const PF_ST=[['ativas','Em aberto'],['ultima','Última parcela neste mês'],['futuras','Ainda não começaram'],['quitadas','Quitadas'],['todas','Todas']];
+const PF_ORD=[['fim','Termina primeiro'],['saldo','Maior saldo a pagar'],['valor','Maior parcela'],['nome','Nome (A–Z)'],['recente','Compra mais recente']];
+const normP=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+(()=>{const st=document.createElement('style');st.textContent=`.filtros{display:grid;grid-template-columns:minmax(0,2fr) repeat(4,minmax(0,1fr));gap:10px;align-items:end;margin:6px 0 10px}
+.filtros label{display:grid;gap:4px;font-size:13px;color:var(--mut);font-weight:600}
+.filtros .fq input{padding-left:38px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%238a9594' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M20 20l-3.5-3.5'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:12px center}
+.pfres{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;margin:0 0 10px;font-size:14px;color:var(--mut)}
+@media(max-width:980px){.filtros{grid-template-columns:repeat(2,minmax(0,1fr))}.filtros .fq{grid-column:1/-1}}`;document.head.appendChild(st)})();
+function filtrarParc(todos){
+  const ws=normP(pf.q).trim().split(/\s+/).filter(Boolean);
+  const r=todos.filter(x=>{
+    if(pf.card&&x.p.card!==pf.card)return false;
+    if(pf.cat&&x.p.cat!==pf.cat)return false;
+    if(pf.st==='ativas'&&x.rest===0)return false;
+    if(pf.st==='quitadas'&&x.rest!==0)return false;
+    if(pf.st==='ultima'&&x.fim!==mes)return false;
+    if(pf.st==='futuras'&&!(x.p.inicio>mes))return false;
+    if(ws.length){const t=normP([x.p.desc,x.p.obs,cardNome(x.p.card),x.p.cat,String(x.p.valor).replace('.',','),R(x.p.valor)].join(' '));if(!ws.every(w=>t.includes(w)))return false}
+    return true});
+  const o={fim:(a,b)=>a.fim.localeCompare(b.fim)||cardNome(a.p.card).localeCompare(cardNome(b.p.card)),saldo:(a,b)=>b.saldo-a.saldo,valor:(a,b)=>(+b.p.valor||0)-(+a.p.valor||0),nome:(a,b)=>String(a.p.desc).localeCompare(String(b.p.desc),'pt'),recente:(a,b)=>String(b.p.inicio).localeCompare(String(a.p.inicio))}[pf.ord];
+  return o?r.sort(o):r;
+}
+const pfAtivos=()=>(pf.q.trim()?1:0)+(pf.card?1:0)+(pf.cat?1:0)+(pf.st!=='ativas'?1:0);
+function barraFiltrosParc(todos,rows){
+  const cats=[...new Set(todos.map(x=>x.p.cat).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt'));
+  const n=pfAtivos(),parcMes=rows.reduce((a,x)=>a+(parcAtiva(x.p,mes)?+x.p.valor||0:0),0),saldo=rows.reduce((a,x)=>a+x.saldo,0);
+  return `<div class="filtros" role="search" aria-label="Filtrar compras parceladas">
+   <label class="fq">Buscar<input id="pfQ" type="search" placeholder="Loja, produto, valor…" value="${esc(pf.q)}" autocomplete="off"></label>
+   <label>Cartão<select id="pfCard"><option value="">Todos</option>${cards().map(c=>`<option value="${esc(c.id)}" ${pf.card===c.id?'selected':''}>${esc(c.nome)}</option>`).join('')}</select></label>
+   <label>Categoria<select id="pfCat"><option value="">Todas</option>${cats.map(c=>`<option ${pf.cat===c?'selected':''}>${esc(c)}</option>`).join('')}</select></label>
+   <label>Situação em ${ML(mes)}<select id="pfSt">${PF_ST.map(([k,t])=>`<option value="${k}" ${pf.st===k?'selected':''}>${t}</option>`).join('')}</select></label>
+   <label>Ordenar por<select id="pfOrd">${PF_ORD.map(([k,t])=>`<option value="${k}" ${pf.ord===k?'selected':''}>${t}</option>`).join('')}</select></label>
+  </div>
+  <div class="pfres" aria-live="polite"><span><b style="color:var(--ink)">${rows.length}</b> de ${todos.length} compras · parcelas em ${ML(mes)}: <b style="color:var(--ink)">${R(parcMes)}</b> · saldo a pagar: <b style="color:var(--ink)">${R(saldo)}</b></span>${n?`<button class="del" id="pfLimpa" type="button">Limpar filtros (${n})</button>`:''}</div>`;
+}
+function ligarFiltrosParc(){
+  const set=(k,v)=>{pf[k]=v;render()};
+  $('#pfCard').onchange=e=>set('card',e.target.value);
+  $('#pfCat').onchange=e=>set('cat',e.target.value);
+  $('#pfSt').onchange=e=>set('st',e.target.value);
+  $('#pfOrd').onchange=e=>set('ord',e.target.value);
+  $('#pfQ').oninput=e=>{pf.q=e.target.value;clearTimeout(ligarFiltrosParc.t);ligarFiltrosParc.t=setTimeout(()=>{const y=scrollY;render();scrollTo(0,y);const b=$('#pfQ');if(b){b.focus();b.setSelectionRange(b.value.length,b.value.length)}},250)};
+  const limpa=()=>{pf={q:'',card:'',cat:'',st:'ativas',ord:pf.ord};render()};
+  if($('#pfLimpa'))$('#pfLimpa').onclick=limpa;if($('#pfLimpa2'))$('#pfLimpa2').onclick=limpa;
+}
+
 /* ---------- Parcelamentos ---------- */
 let parcEdit=null,parcQuit=false;
 V.parc=()=>{
   const e=parcEdit?S.parc[parcEdit]:null;
-  const rows=Object.entries(S.parc).map(([id,p])=>{const fim=parcFim(p);const rest=mes<p.inicio?+p.n:Math.max(0,Math.min(+p.n,dif(mes,fim)+1));
+  const todos=Object.entries(S.parc).map(([id,p])=>{const fim=parcFim(p);const rest=mes<p.inicio?+p.n:Math.max(0,Math.min(+p.n,dif(mes,fim)+1));
     const at=mes<p.inicio?'ainda não':mes>fim?'quitada':(dif(p.inicio,mes)+1)+'/'+p.n;return {id,p,fim,rest,at,saldo:rest*(+p.valor||0)}})
-    .filter(r=>parcQuit||r.rest>0).sort((a,b)=>cardNome(a.p.card).localeCompare(cardNome(b.p.card))||a.fim.localeCompare(b.fim));
+    ;
+  const rows=filtrarParc(todos);
   const meses=[...Array(12)].map((_,i)=>addM(mes,i));
   $('#view').innerHTML=`<h2 style="font-size:28px">Compras parceladas</h2>
   <p class="small">Cadastre cada compra uma vez. A parcela entra sozinha em cada fatura e some quando acaba. "1ª parcela" é o mês da fatura em que caiu a primeira.</p>
@@ -794,11 +843,11 @@ V.parc=()=>{
     <label>Observação<input name="obs" value="${esc(e?.obs||'')}"></label>
     <div class="acts"><button class="pri">${e?'Salvar alteração':'Adicionar'}</button>${e?'<button type="button" id="cP">Cancelar</button>':''}</div>
   </form>
-  <label class="row small" style="margin-bottom:8px"><input type="checkbox" id="qP" ${parcQuit?'checked':''} style="width:auto;min-height:auto"> Mostrar quitadas</label>
+  ${barraFiltrosParc(todos,rows)}
   ${rows.length?`<div class="scroll"><table class="stack"><thead><tr><th>Compra</th><th>Cartão</th><th>Categoria</th><th class="num">Parcela</th><th>Em ${ML(mes)}</th><th>Última</th><th class="num">Restam</th><th class="num">Saldo</th><th></th></tr></thead><tbody>
   ${rows.map(r=>`<tr class="${r.rest===0?'quit':''}"><td>${esc(r.p.desc)}${r.p.obs?`<div class="small">${esc(r.p.obs)}</div>`:''}</td><td>${esc(cardNome(r.p.card))}</td><td>${esc(r.p.cat)}</td><td class="num">${R(r.p.valor)}</td><td>${esc(r.at)}</td><td>${ML(r.fim)}</td><td class="num">${r.rest}</td><td class="num">${R(r.saldo)}</td>
   <td class="row" style="flex-wrap:nowrap"><button class="del" data-ed="${r.id}">Editar</button><button class="del" data-dl="${r.id}">Apagar</button></td></tr>`).join('')}
-  </tbody></table></div><p class="small">Saldo devedor total: <b>${R(rows.reduce((a,r)=>a+r.saldo,0))}</b></p>`:'<div class="empty">Nenhuma compra parcelada em aberto.</div>'}
+  </tbody></table></div>`:(todos.length?'<div class="empty">Nenhuma compra encontrada com esses filtros. <button class="del" id="pfLimpa2">Limpar filtros</button></div>':'<div class="empty">Nenhuma compra parcelada cadastrada.</div>')}
   <h2>Parcelas já comprometidas nos próximos 12 meses</h2>
   <div class="scroll"><table><thead><tr><th>Cartão</th>${meses.map(m=>`<th class="num">${ML(m)}</th>`).join('')}</tr></thead><tbody>
   ${[...cards(),{id:null,nome:'Total'}].map(c=>`<tr${c.id?'':' style="font-weight:700"'}><td>${esc(c.nome)}</td>${meses.map(m=>{let s=0;for(const p of Object.values(S.parc))if((c.id==null||p.card===c.id)&&parcAtiva(p,m))s+=+p.valor||0;return `<td class="num">${s?R(s):'—'}</td>`}).join('')}</tr>`).join('')}
@@ -806,7 +855,7 @@ V.parc=()=>{
   $('#fP').onsubmit=ev=>{ev.preventDefault();const f=Object.fromEntries(new FormData(ev.target));const id=parcEdit||uid();
     put('parc',id,{desc:f.desc.trim(),card:f.card,cat:f.cat,valor:numIn(f.valor)||0,n:+f.n||1,inicio:f.inicio,obs:f.obs});parcEdit=null;toast('Parcelamento salvo');render()};
   if($('#cP'))$('#cP').onclick=()=>{parcEdit=null;render()};
-  $('#qP').onchange=e=>{parcQuit=e.target.checked;render()};
+  ligarFiltrosParc();
   $('#view').querySelectorAll('[data-ed]').forEach(b=>b.onclick=()=>{parcEdit=b.dataset.ed;render();scrollTo(0,0)});
   armDel('[data-dl]',el=>del('parc',el.dataset.dl));
 };
@@ -910,6 +959,59 @@ async function restaurar(j){
   await put('cfg','main',j.cfg);
   for(const col of ['fixas','parc','lanc','pag'])for(const [id,o] of Object.entries(j[col]||{}))await put(col,id,o);
 }
+
+/* ---------- detalhe de uma categoria (janela) ---------- */
+function itensCat(m,cat){
+  const out=[];
+  for(const c of contas(m)){
+    if(c.tipo==='cartao'){if(cat==='A detalhar'&&c.real!=null&&c.real-c.calc>0.004)out.push({g:'Faturas sem detalhe',desc:c.conta,info:'Fatura '+R(c.real)+' − já lançado '+R(c.calc),valor:c.real-c.calc,ir:'#importar'})}
+    else if((c.cat||'Outros')===cat)out.push({g:c.tipo==='fixa'?'Contas fixas':'Contas avulsas',desc:c.conta,info:[c.dia?'vence dia '+c.dia:'',c.status==='Pago'?'✓ paga'+(c.quem?' por '+c.quem:''):'a pagar'].filter(Boolean).join(' · '),valor:c.valor,ok:c.status==='Pago',ir:'#contas'});
+  }
+  for(const l of Object.values(S.lanc))if(l.mes===m&&(l.cat||'Outros')===cat)out.push({g:'Compras à vista',desc:l.desc,info:[l.data?l.data.slice(8)+'/'+l.data.slice(5,7):'',cardNome(l.pago),l.quem].filter(Boolean).join(' · '),valor:+l.valor||0,ir:'#lanc'});
+  for(const p of Object.values(S.parc))if(parcAtiva(p,m)&&(p.cat||'Outros')===cat)out.push({g:'Parcelas de cartão',desc:p.desc,info:`parcela ${dif(p.inicio,m)+1}/${p.n} · ${cardNome(p.card)}`,valor:+p.valor||0,ir:'#parc'});
+  return out.sort((a,b)=>b.valor-a.valor);
+}
+(()=>{const st=document.createElement('style');st.textContent=`
+.bar[data-cat]{cursor:pointer;border-radius:10px;transition:background .15s}
+.bar[data-cat]:hover,.bar[data-cat]:focus-visible{background:var(--soft)}
+.bar[data-cat]>div:first-child::after{content:" ›";color:var(--mut);font-weight:700}
+.det{position:fixed;inset:0;z-index:70;background:rgba(6,20,25,.5);display:grid;place-items:center;padding:16px}
+.det[hidden]{display:none}
+.det .bx{background:var(--bg);color:var(--ink);width:min(600px,100%);max-height:86vh;overflow:auto;border-radius:22px;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,.25);animation:detUp .18s ease}
+@keyframes detUp{from{transform:translateY(16px);opacity:0}to{transform:none;opacity:1}}
+@media(max-width:640px){.det{place-items:end center;padding:0}.det .bx{border-radius:22px 22px 0 0;max-height:88vh}}
+.det .hd{display:flex;gap:12px;align-items:flex-start;justify-content:space-between}
+.det h3{font-size:22px;margin:0}
+.det .tot{font-size:30px;font-weight:800;letter-spacing:-.02em;margin:6px 0 2px;font-variant-numeric:tabular-nums}
+.det .x{min-height:40px;min-width:40px;padding:0;border-radius:12px;font-size:20px;line-height:1}
+.det .gp{display:flex;justify-content:space-between;margin:18px 0 4px;font-size:13px;font-weight:700;color:var(--mut)}
+.det .it{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:10px 0;border-bottom:1px solid var(--line);text-decoration:none;color:inherit}
+.det .it b{font-weight:600}.det .it small{grid-column:1;color:var(--mut);font-size:13px}.det .it .v{grid-row:1/3;grid-column:2;align-self:center;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.det .it:hover b{text-decoration:underline}
+.det .meta{margin-top:10px;font-size:14px}`;document.head.appendChild(st);
+const d=document.createElement('div');d.className='det';d.id='det';d.hidden=true;d.innerHTML='<div class="bx" role="dialog" aria-modal="true" aria-labelledby="detT"></div>';document.body.appendChild(d);
+d.addEventListener('click',e=>{if(e.target===d||e.target.closest('[data-detx]'))fecharDetalhe();else if(e.target.closest('a.it'))fecharDetalhe()});
+addEventListener('keydown',e=>{if(e.key==='Escape'&&!d.hidden)fecharDetalhe()});})();
+let detFoco=null;
+function fecharDetalhe(){$('#det').hidden=true;detFoco?.focus?.()}
+function abrirDetalhe(cat){
+  detFoco=document.activeElement;
+  const its=itensCat(mes,cat),tot=its.reduce((a,i)=>a+i.valor,0);
+  const meta=+((S.cfg.cats||[]).find(c=>c.nome===cat)||{}).meta||0;
+  const prev=[1,2,3].map(k=>addM(mes,-k)).filter(m=>m>=(S.cfg.inicio||'0000'));
+  const med=prev.length?prev.reduce((a,m)=>a+itensCat(m,cat).reduce((x,i)=>x+i.valor,0),0)/prev.length:0;
+  const grupos=[...new Set(its.map(i=>i.g))];
+  const linhaMeta=meta?(tot>meta?`<span class="tag bad">${R(tot-meta)} acima da meta de ${R(meta)}</span>`:`<span class="tag ok">dentro da meta de ${R(meta)} · sobram ${R(meta-tot)}</span>`):'';
+  const linhaMed=med?` <span class="tag">média dos meses anteriores: ${R(med)}</span>`:'';
+  $('#det .bx').innerHTML=`<div class="hd"><div><div class="small">${esc(cat)} · ${ML(mes)}</div><h3 id="detT" class="tot">${R(tot)}</h3><div class="small">${its.length} ${its.length===1?'item':'itens'}</div></div><button class="x" data-detx aria-label="Fechar">×</button></div>
+  ${linhaMeta||linhaMed?`<div class="meta">${linhaMeta}${linhaMed}</div>`:''}
+  ${grupos.map(g=>{const gi=its.filter(i=>i.g===g);return `<div class="gp"><span>${esc(g)}</span><span>${R(gi.reduce((a,i)=>a+i.valor,0))}</span></div>`+gi.map(i=>`<a class="it" href="${i.ir}"><b>${esc(i.desc)}</b><span class="v">${R(i.valor)}</span><small>${esc(i.info)}</small></a>`).join('')}).join('')||'<div class="empty">Nenhuma despesa nesta categoria no mês.</div>'}
+  <div class="row" style="justify-content:flex-end;margin-top:16px"><button data-detx>Fechar</button></div>`;
+  $('#det').hidden=false;$('#det .x').focus();
+}
+const painelSemDet=V.painel;
+V.painel=()=>{painelSemDet();$('#view').querySelectorAll('.bar[data-cat]').forEach(b=>{b.onclick=()=>abrirDetalhe(b.dataset.cat);b.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();abrirDetalhe(b.dataset.cat)}}})};
+
 
 /* ---------- guia de primeiros passos no Início ---------- */
 const painelBase=V.painel;
