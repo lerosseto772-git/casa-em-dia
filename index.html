@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#ffffff">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Casa em Dia">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <title>Casa em Dia</title>
 <script>try{var t=localStorage.getItem("casaemdia:tema")||"claro";if(t!=="auto")document.documentElement.dataset.theme=t==="escuro"?"dark":"light"}catch(e){document.documentElement.dataset.theme="light"}</script>
 <meta name="description" content="Casa em Dia: organize as despesas da casa, contas a pagar, cartões e parcelas, com painel de gastos por categoria e acerto entre quem divide as contas.">
@@ -122,8 +130,9 @@ pre,.scroll{overflow-x:auto}
     <div class="perfis" id="perfis"></div>
     <button class="pri big" id="novaCasa">Criar minha casa</button>
     <button class="big" id="demoBtn" style="border-color:var(--deep);color:var(--ink)">Ver demonstração</button>
+    <button class="lnk instBtn" id="instLogin" hidden style="background:none;border:0;padding:0;min-height:0;font:inherit;cursor:pointer">📲 Instalar no celular</button>
     <label class="lnk" style="cursor:pointer">Já tenho um backup: restaurar<input type="file" id="impLogin" accept=".json,application/json" hidden></label>
-    <p class="small" style="font-size:13px;color:var(--mut);margin:6px 0 0">Sem senha e sem cadastro: os dados ficam guardados só neste computador, no navegador. Cada casa tem seus próprios dados.</p>
+    <p class="small" style="font-size:13px;color:var(--mut);margin:6px 0 0">Sem senha e sem cadastro: os dados ficam guardados só neste aparelho, no navegador. Cada casa tem seus próprios dados.</p>
   </div>
 </div>
 
@@ -161,6 +170,8 @@ main#view.in{animation:fade .25s ease}
 .demobar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:var(--sun);color:#3a2a00;padding:10px clamp(16px,3vw,36px);font-size:14px}.demobar button{min-height:38px;padding:6px 14px;font-size:14px}.demobar button:not(.pri){background:rgba(255,255,255,.6);border-color:transparent;color:#3a2a00}
 .sheet{position:fixed;inset:0;background:rgba(6,25,23,.45);z-index:50;display:grid;place-items:end center}
 .sheet[hidden]{display:none}
+.inPasso{background:var(--soft);border-radius:16px;padding:14px 16px}.inPasso ol{margin:8px 0 0;padding-left:20px;display:grid;gap:4px}.inAviso{margin:10px 0 0;font-size:13px;color:var(--mut)}
+
 .sheet .box{background:var(--bg);width:min(560px,100%);border-radius:24px 24px 0 0;padding:22px;display:grid;gap:12px;animation:up .2s ease}
 @media(min-width:700px){.sheet{place-items:center}.sheet .box{border-radius:24px}}
 @keyframes up{from{transform:translateY(30px);opacity:0}to{transform:none;opacity:1}}
@@ -268,6 +279,14 @@ tr.quit td{color:var(--mut)}
 @media(max-width:600px){.guia{grid-template-columns:minmax(0,1fr)}.ring{display:none}}
 .zona{border:1.5px solid color-mix(in srgb,var(--bad) 35%,transparent);border-radius:18px;padding:16px;margin-top:20px}
 </style>
+<div id="inst" class="sheet" hidden><div class="box" role="dialog" aria-labelledby="inT">
+<h3 id="inT" style="font-size:22px">Instalar o Casa em Dia</h3>
+<p style="margin:0;color:var(--mut)">Fica com ícone na tela inicial, abre em tela cheia e funciona sem internet. É grátis e não precisa de loja.</p>
+<div id="inIos" class="inPasso"><b>iPhone e iPad (Safari)</b><ol><li>Toque em <b>Compartilhar</b> <span aria-hidden="true">(o quadrado com a seta para cima)</span>.</li><li>Role e toque em <b>Adicionar à Tela de Início</b>.</li><li>Toque em <b>Adicionar</b> e abra o app pelo ícone.</li></ol>
+<p class="small inAviso">Importante no iPhone: use sempre pelo ícone. O app instalado guarda os dados separado do Safari. Se você já tem dados aqui no Safari, antes de instalar vá em <b>Ajustes → Baixar backup</b> e depois, no app, use <b>Já tenho um backup: restaurar</b>.</p></div>
+<div id="inAnd" class="inPasso"><b>Android (Chrome)</b><ol><li>Toque no menu <b>⋮</b> no canto de cima.</li><li>Toque em <b>Instalar app</b> (ou <b>Adicionar à tela inicial</b>).</li><li>Confirme e abra pelo ícone.</li></ol></div>
+<div id="inPc" class="inPasso"><b>Computador (Chrome ou Edge)</b><ol><li>Clique no ícone de instalar na barra de endereço <span aria-hidden="true">(monitor com seta)</span>.</li><li>Confirme em <b>Instalar</b>.</li></ol></div>
+<button id="inX">Entendi</button></div></div>
 <div id="dlg" class="sheet" hidden><div class="box" role="alertdialog" aria-labelledby="cfT"><h3 id="cfT" style="font-size:22px"></h3><p id="cfM" style="margin:0;color:var(--mut)"></p><div class="row" style="justify-content:flex-end;margin-top:6px"><button id="cfN">Cancelar</button><button id="cfS" style="background:var(--bad);border-color:var(--bad);color:#fff"></button></div></div></div>
 <div id="toast" role="status"></div>
 
@@ -1774,6 +1793,34 @@ function demoFin(D,m0){
   Object.assign(D.cfg,{rendaPrev:17000,metaInvest:2300,planejamento:true,plano:{idade:35,alvo:60}});
   const liq=patrimonio().liq;const ph={};for(let k=-6;k<=-1;k++)ph[addM(m0,k)]=Math.round((liq+k*2100)*100)/100;D.cfg.patHist=ph;
 }
+
+/* ---------- app instalável (PWA) ---------- */
+const ehIOS=/iphone|ipad|ipod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const ehAndroid=/android/i.test(navigator.userAgent);
+const instalado=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+let pedidoInstalar=null;
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();pedidoInstalar=e;atualizarInstalar()});
+addEventListener('appinstalled',()=>{pedidoInstalar=null;atualizarInstalar();toast('App instalado. Abra pelo ícone.')});
+function atualizarInstalar(){const b=$('#instLogin');if(b)b.hidden=instalado()||location.protocol==='file:'}
+async function instalarApp(){
+  if(pedidoInstalar){pedidoInstalar.prompt();try{await pedidoInstalar.userChoice}catch(e){}pedidoInstalar=null;atualizarInstalar();return}
+  $('#inIos').hidden=ehAndroid;$('#inAnd').hidden=ehIOS;$('#inPc').hidden=ehIOS||ehAndroid;
+  $('#inst').hidden=false;
+}
+$('#instLogin')?.addEventListener('click',instalarApp);
+$('#inX').onclick=()=>$('#inst').hidden=true;
+$('#inst').addEventListener('click',e=>{if(e.target.id==='inst')$('#inst').hidden=true});
+atualizarInstalar();
+if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){
+  addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+}
+/* pede ao navegador para não apagar os dados quando faltar espaço */
+if(navigator.storage?.persist)navigator.storage.persisted().then(p=>{if(!p&&instalado())navigator.storage.persist()}).catch(()=>{});
+/* seção Instalar dentro de Ajustes */
+const ajustesPwa=V.ajustes;
+V.ajustes=()=>{ajustesPwa();if(instalado()||location.protocol==='file:')return;const sec=document.createElement('div');
+  sec.innerHTML=`<h2 style="font-size:22px;margin:22px 0 10px">App no celular</h2><p class="small" style="margin:0 0 10px">Instale o Casa em Dia na tela inicial: abre como app e funciona sem internet.</p><button class="pri" id="instAj">📲 Instalar no celular</button>`;
+  $('#view h2').after(sec);$('#instAj').onclick=instalarApp};
 
 /* ---------- início ---------- */
 function go(){if(!perfil)return;const h=location.hash.slice(1);view=TABS.some(t=>t[0]===h)?h:'painel';render()}
