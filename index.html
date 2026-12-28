@@ -1796,6 +1796,55 @@ function demoFin(D,m0){
   const liq=patrimonio().liq;const ph={};for(let k=-6;k<=-1;k++)ph[addM(m0,k)]=Math.round((liq+k*2100)*100)/100;D.cfg.patHist=ph;
 }
 
+/* ---------- leitor de fatura PDF (v2: Mercado Pago, Porto Seguro e outros) ---------- */
+const limpaDesc2=s=>{
+  let t=s.replace(/\bPARCELA\s+\d{1,2}\s+DE\s+\d{1,2}\b/ig,'')
+    .replace(/\b(PARC(ELA)?\.?\s*)?\d{1,2}\s?(\/|DE)\s?\d{1,2}\b/ig,'')
+    .replace(/\bPA\/\d{1,2}\b/ig,'')
+    .replace(/\*/g,' ').replace(/\b\d{4,}\b/g,'').replace(/\s{2,}/g,' ').replace(/^[\s\-–.,:]+|[\s\-–.,:]+$/g,'').trim();
+  const w=t.split(' ');t=w.filter((x,i)=>i===0||x.toUpperCase()!==w[i-1].toUpperCase()).join(' ');
+  return t.slice(0,60);
+};
+function parseLocal(txt,mesFat){
+  const cats=(S.cfg.cats||[]).map(c=>c.nome).filter(c=>c!=='A detalhar');
+  const yF=+mesFat.slice(0,4),mF=+mesFat.slice(5);
+  const itens=[];const totais=[];let parar=false;
+  const IGN=/pagamento|pagto|saldo anterior|saldo da fatura|total|limite|saque|cr[eé]dito rotativo|encargos? (do|para) pr[oó]x|valor m[ií]nimo|parcelamento de fatura|juros (do|de) rotativo previst|vencimento|emitida|consumos de|fechamento|melhor dia/i;
+  const VAL='(-?\\s?(?:R\\$\\s?)?-?\\s?\\d{1,3}(?:\\.\\d{3})*,\\d{2}\\s?-?)';
+  const RE=new RegExp('(\\d{2})[\\/.-](\\d{2})(?:[\\/.-]\\d{1,4})?\\s+(.+?)\\s+'+VAL+'(?=\\s{2,}|\\s*$|\\s+\\d{2}[\\/.-]\\d{2}[\\/.-\\s])','g');
+  const RE2=new RegExp('(\\d{2})\\s?(?:de\\s)?(JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)\\w*\\.?(?:\\s(?:de\\s)?\\d{4})?\\s+(.+?)\\s+'+VAL+'(?=\\s{2,}|\\s*$)','gi');
+  let colFim=false;
+  const FIM=/(^|\s{2,})(pr[oó]xim[ao]s? faturas?|lan[cç]amentos futuros|compras parceladas\s*-?\s*pr[oó]xim|parcelas? a vencer)/i;
+  for(const linha of txt.split('\n')){
+    for(const t of linha.matchAll(/total\s*(desta fatura|da fatura|a pagar|fatura atual|da sua fatura|geral)?\s*(de\s+[a-zç]+|anterior)?[^\d\n-]{0,6}(-?[\d.]+,\d{2})/gi)){
+      if(t[2])continue;const v=valBR(t[3]);if(v!=null&&v>0)totais.push({v,forte:!!t[1]})}
+    const f=linha.match(FIM);
+    if(f){if(!f[1]){parar=true;continue}colFim=true;continue} /* no meio da linha = coluna da direita: dali em diante só vale o 1º lançamento de cada linha */
+    if(parar)continue;
+    const achados=[];
+    for(const m of linha.matchAll(RE)){const dd=+m[1],mm=+m[2];if(dd<1||dd>31||mm<1||mm>12)continue;achados.push([dd,mm,m[3],m[4]])}
+    if(!achados.length)for(const m of linha.matchAll(RE2))achados.push([+m[1],MESABR[m[2].toUpperCase()],m[3],m[4]]);
+    if(colFim)achados.splice(1);
+    for(const [dd,mm,descRaw,vRaw] of achados){
+      if(IGN.test(descRaw))continue;
+      if((descRaw.match(/[a-zà-ú]/gi)||[]).length<3)continue;
+      if(/\d{2}\/\d{2}\/?\d{0,4}\s/.test(descRaw+' ')&&!/parc|\b\d{1,2}\/\d{1,2}\s*$/i.test(descRaw))continue;
+      let v=valBR(vRaw);if(v==null||!v)continue;
+      if(/estorno|cr[eé]dito|devolu/i.test(descRaw)&&v>0)v=-v;
+      let parcela=1,parcelas=1;const pm=descRaw.match(/(?:PARC(?:ELA)?\.?\s*)?\b(\d{1,2})\s?(?:\/|\s?DE\s?)\s?(\d{1,2})\b/i);
+      if(pm&&!/\bPA\/\d/i.test(pm[0])){const a=+pm[1],b=+pm[2];if(b>=2&&b<=48&&a>=1&&a<=b){parcela=a;parcelas=b}}
+      const y=mm>mF?yF-1:yF;
+      const desc=limpaDesc2(descRaw)||descRaw.trim();
+      itens.push({data:`${y}-${String(mm).padStart(2,'0')}-${String(dd).padStart(2,'0')}`,desc,valor:Math.round(v*100)/100,parcela,parcelas,cat:/azul seguros|seguro auto|segur\w* auto/i.test(desc)&&cats.includes('Carro')?'Carro':/\bIOF\b|anuidade|tarifa|juros|multa/i.test(desc)&&cats.includes('Impostos e taxas')?'Impostos e taxas':catLocal(desc,cats)});
+    }
+  }
+  /* total: o que bate com a soma dos lançamentos; senão o primeiro "total a pagar / desta fatura" */
+  const soma=Math.round(itens.reduce((a,x)=>a+x.valor,0)*100)/100;
+  const bate=totais.find(t=>Math.abs(t.v-soma)<0.05);
+  const total=bate?bate.v:(totais.find(t=>t.forte)||totais[0]||{}).v??null;
+  return {itens,total};
+}
+
 /* ---------- app instalável (PWA) ---------- */
 const ehIOS=/iphone|ipad|ipod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
 const ehAndroid=/android/i.test(navigator.userAgent);
