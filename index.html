@@ -698,7 +698,7 @@ async function processar(file){
   if(sampleOk===undefined&&typeof claude!=='undefined'){imp={st:'erro',msg:'O app ainda está se conectando. Espere alguns segundos e tente de novo.'};render();return}
   imp={st:'lendo',card:$('#iCard').value,mes:$('#iMes').value||mes,arq:file.name};render();
   let lim=null;if(sampleFn)try{lim=await sampleFn.limits()}catch(e){}
-  let r;try{r=await lerPdf(file,lim?.images?.maxCount||0)}catch(e){imp={st:'erro',msg:'Não consegui abrir esse PDF. Se ele tiver senha, salve uma cópia sem senha (no Chrome: abrir o PDF → Imprimir → Salvar como PDF) e tente de novo.'};render();return}
+  let r;try{r=await lerPdf2(file,lim?.images?.maxCount||0)}catch(e){imp={st:'erro',msg:e&&e.cancelado?'Importação cancelada. Esse PDF tem senha: envie de novo e digite a senha quando o Planejaí pedir.':'Não consegui abrir esse PDF. Confira se é o arquivo original da fatura, baixado do app ou do site do banco.'};render();return}
   if(!r.imgs.length&&r.txt.replace(/--- página \d+ ---|\s/g,'').length<80){imp={st:'erro',msg:'Esse PDF parece ser uma imagem escaneada e não consegui ler o texto. Tente o PDF baixado direto do app ou site do banco.'};render();return}
   const local=()=>{const p=parseLocal(r.txt,imp.mes);
     if(!p.itens.length){imp={st:'erro',msg:'Não consegui identificar os lançamentos nesse PDF. Confira se é o PDF original da fatura (baixado do app ou site do banco). Se não der, lance as compras em Lançamentos.'};render();return}
@@ -1519,7 +1519,7 @@ async function processarExtrato(f){
     conta=uid();await put('bancos',conta,{nome,banco:'',dono:$('#xDono').value,saldo:null,saldoData:''})}
   impConta=conta;
   let r;try{
-    if(/\.pdf$/i.test(f.name)||f.type==='application/pdf'){const p=await lerPdf(f,0);r=parsePdfExtrato(p.txt,mRef)}
+    if(/\.pdf$/i.test(f.name)||f.type==='application/pdf'){const p=await lerPdf2(f,0);r=parsePdfExtrato(p.txt,mRef)}
     else{const t=await lerTexto(f);r=/<OFX>|OFXHEADER/i.test(t)?parseOFX(t):parseCSV(t)}
   }catch(e){impErro='Não consegui abrir esse arquivo. Tente o OFX baixado direto do banco.';render();return}
   if(r.cartao){impErro='Esse arquivo é de cartão de crédito. Use a aba "Fatura do cartão" para importar.';impModo='fatura';render();return}
@@ -1843,6 +1843,45 @@ function parseLocal(txt,mesFat){
   const bate=totais.find(t=>Math.abs(t.v-soma)<0.05);
   const total=bate?bate.v:(totais.find(t=>t.forte)||totais[0]||{}).v??null;
   return {itens,total};
+}
+
+/* ---------- PDF com senha: pede a senha na hora (não é guardada) ---------- */
+function pedirSenhaPdf(nome,errou){
+  return new Promise(res=>{
+    const d=document.createElement('div');d.className='sheet';
+    d.innerHTML=`<div class="box" role="dialog" aria-labelledby="pwT" style="max-width:440px">
+      <h3 id="pwT" style="font-size:22px">🔒 Este PDF tem senha</h3>
+      <p style="margin:0;color:var(--mut)">${nome?`<b>${esc(nome)}</b><br>`:''}Digite a senha do arquivo para o Planejaí ler a fatura.</p>
+      ${errou?'<p style="margin:0;color:#c0392b;font-weight:600">Senha incorreta. Tente de novo.</p>':''}
+      <label>Senha do PDF<input id="pwIn" type="password" autocomplete="off" inputmode="text" style="font-size:18px"></label>
+      <label class="row" style="gap:8px;font-size:14px;align-items:center"><input id="pwVer" type="checkbox" style="width:auto;min-height:0"> Mostrar senha</label>
+      <p class="small" style="margin:0">Costuma ser parte do CPF do titular (por exemplo, os primeiros dígitos). Confira no e-mail ou no app do banco. A senha é usada só para abrir o arquivo aqui no seu aparelho e não fica salva.</p>
+      <div class="row" style="gap:10px;justify-content:flex-end;flex-wrap:wrap"><button class="del" id="pwX">Cancelar</button><button class="pri" id="pwOk">Abrir PDF</button></div></div>`;
+    document.body.append(d);const i=d.querySelector('#pwIn');setTimeout(()=>i.focus(),50);
+    const fim=v=>{d.remove();res(v)};
+    d.querySelector('#pwVer').onchange=e=>i.type=e.target.checked?'text':'password';
+    d.querySelector('#pwOk').onclick=()=>{if(i.value)fim(i.value);else i.focus()};
+    d.querySelector('#pwX').onclick=()=>fim(null);
+    i.onkeydown=e=>{if(e.key==='Enter'&&i.value)fim(i.value);if(e.key==='Escape')fim(null)};
+  });
+}
+async function lerPdf2(file,maxImgs){
+  const lib=await loadPdf();
+  const task=lib.getDocument({data:new Uint8Array(await file.arrayBuffer())});
+  let cancelou=false;
+  task.onPassword=(update,reason)=>{pedirSenhaPdf(file.name,reason===2).then(p=>{if(p==null){cancelou=true;task.destroy()}else update(p)})};
+  let doc;
+  try{doc=await task.promise}catch(e){if(cancelou){const er=new Error('Leitura cancelada: o PDF precisa de senha.');er.cancelado=true;throw er}throw e}
+  let txt='';
+  for(let i=1;i<=doc.numPages;i++){const pg=await doc.getPage(i);const tc=await pg.getTextContent();
+    const rows={};for(const it of tc.items){if(!it.str||!it.str.trim())continue;const y=Math.round(it.transform[5]/3);(rows[y]=rows[y]||[]).push(it)}
+    txt+=`\n--- página ${i} ---\n`+Object.keys(rows).sort((a,b)=>b-a).map(y=>rows[y].sort((a,b)=>a.transform[4]-b.transform[4]).map(t=>t.str.trim()).join('  ')).join('\n')}
+  let imgs=[];
+  if(txt.replace(/--- página \d+ ---|\s/g,'').length<80&&maxImgs){
+    for(let i=1;i<=Math.min(doc.numPages,maxImgs);i++){const pg=await doc.getPage(i);const vp=pg.getViewport({scale:1.6});const cv=document.createElement('canvas');cv.width=vp.width;cv.height=vp.height;
+      await pg.render({canvasContext:cv.getContext('2d'),viewport:vp}).promise;imgs.push(await new Promise(r=>cv.toBlob(r,'image/jpeg',.85)))}
+  }
+  return {txt:txt.slice(0,180000),imgs,paginas:doc.numPages};
 }
 
 /* ---------- contas fixas parceladas (IPVA, IPTU, seguro…) ---------- */
