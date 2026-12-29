@@ -1811,12 +1811,12 @@ function parseLocal(txt,mesFat){
   const itens=[];const totais=[];let parar=false;
   const IGN=/pagamento|pagto|saldo anterior|saldo da fatura|total|limite|saque|cr[eé]dito rotativo|encargos? (do|para) pr[oó]x|valor m[ií]nimo|parcelamento de fatura|juros (do|de) rotativo previst|vencimento|emitida|consumos de|fechamento|melhor dia/i;
   const VAL='(-?\\s?(?:R\\$\\s?)?-?\\s?\\d{1,3}(?:\\.\\d{3})*,\\d{2}\\s?-?)';
-  const RE=new RegExp('(\\d{2})[\\/.-](\\d{2})(?:[\\/.-]\\d{1,4})?\\s+(.+?)\\s+'+VAL+'(?=\\s{2,}|\\s*$|\\s+\\d{2}[\\/.-]\\d{2}[\\/.-\\s])','g');
+  const RE=new RegExp('(\\d{2})[\\/.-](\\d{2})(?:[\\/.-]\\d{1,4})?\\s+(.+?)\\s+'+VAL+'(?=\\s+-?\\d{1,3}(?:\\.\\d{3})*,\\d{2}\\s*$|\\s{2,}|\\s*$|\\s+\\d{2}[\\/.-]\\d{2}[\\/.-\\s])','g');
   const RE2=new RegExp('(\\d{2})\\s?(?:de\\s)?(JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)\\w*\\.?(?:\\s(?:de\\s)?\\d{4})?\\s+(.+?)\\s+'+VAL+'(?=\\s{2,}|\\s*$)','gi');
   let colFim=false;
   const FIM=/(^|\s{2,})(pr[oó]xim[ao]s? faturas?|lan[cç]amentos futuros|compras parceladas\s*-?\s*pr[oó]xim|parcelas? a vencer)/i;
   for(const linha of txt.split('\n')){
-    for(const t of linha.matchAll(/total\s*(desta fatura|da fatura|a pagar|fatura atual|da sua fatura|geral)?\s*(de\s+[a-zç]+|anterior)?[^\d\n-]{0,6}(-?[\d.]+,\d{2})/gi)){
+    for(const t of linha.matchAll(/total\s*(desta fatura|da fatura|a pagar|fatura atual|da sua fatura|geral|devido)?\s*(de\s+[a-zç]+|anterior)?[^\d\n-]{0,6}(-?[\d.]+,\d{2})/gi)){
       if(t[2])continue;const v=valBR(t[3]);if(v!=null&&v>0)totais.push({v,forte:!!t[1]})}
     const f=linha.match(FIM);
     if(f){if(!f[1]){parar=true;continue}colFim=true;continue} /* no meio da linha = coluna da direita: dali em diante só vale o 1º lançamento de cada linha */
