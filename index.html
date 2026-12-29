@@ -1865,6 +1865,23 @@ function pedirSenhaPdf(nome,errou){
     i.onkeydown=e=>{if(e.key==='Enter'&&i.value)fim(i.value);if(e.key==='Escape')fim(null)};
   });
 }
+/* junta os pedaços de texto de uma linha pela distância entre eles:
+   letras coladas ficam juntas, palavras ganham 1 espaço e colunas ganham 2 */
+let ultimoTxtPdf='';
+function juntarLinhaPdf(itens){
+  itens.sort((a,b)=>a.transform[4]-b.transform[4]);
+  let out='',fim=null;
+  for(const t of itens){
+    const str=t.str.replace(/\s+/g,' ');const x=t.transform[4];const h=Math.abs(t.transform[3])||Math.abs(t.transform[0])||t.height||8;
+    if(fim===null)out=str.trimStart();
+    else{const gap=x-fim;
+      if(gap<h*0.12&&!/\s$/.test(out)&&!/^\s/.test(str))out+=str;
+      else if(gap<h*1.1)out=out.replace(/\s+$/,'')+' '+str.trimStart();
+      else out=out.replace(/\s+$/,'')+'  '+str.trimStart();}
+    fim=x+(t.width||str.length*h*0.5);
+  }
+  return out.trimEnd();
+}
 async function lerPdf2(file,maxImgs){
   const lib=await loadPdf();
   const task=lib.getDocument({data:new Uint8Array(await file.arrayBuffer())});
@@ -1875,14 +1892,29 @@ async function lerPdf2(file,maxImgs){
   let txt='';
   for(let i=1;i<=doc.numPages;i++){const pg=await doc.getPage(i);const tc=await pg.getTextContent();
     const rows={};for(const it of tc.items){if(!it.str||!it.str.trim())continue;const y=Math.round(it.transform[5]/3);(rows[y]=rows[y]||[]).push(it)}
-    txt+=`\n--- página ${i} ---\n`+Object.keys(rows).sort((a,b)=>b-a).map(y=>rows[y].sort((a,b)=>a.transform[4]-b.transform[4]).map(t=>t.str.trim()).join('  ')).join('\n')}
+    txt+=`\n--- página ${i} ---\n`+Object.keys(rows).sort((a,b)=>b-a).map(y=>juntarLinhaPdf(rows[y])).join('\n')}
   let imgs=[];
   if(txt.replace(/--- página \d+ ---|\s/g,'').length<80&&maxImgs){
     for(let i=1;i<=Math.min(doc.numPages,maxImgs);i++){const pg=await doc.getPage(i);const vp=pg.getViewport({scale:1.6});const cv=document.createElement('canvas');cv.width=vp.width;cv.height=vp.height;
       await pg.render({canvasContext:cv.getContext('2d'),viewport:vp}).promise;imgs.push(await new Promise(r=>cv.toBlob(r,'image/jpeg',.85)))}
   }
+  ultimoTxtPdf=txt;
   return {txt:txt.slice(0,180000),imgs,paginas:doc.numPages};
 }
+
+/* tela de erro da importação: botão para copiar o texto lido e mandar para ajuste */
+const importarV3=V.importar;
+V.importar=()=>{importarV3();
+  if(!(typeof imp!=='undefined'&&imp&&imp.st==='erro'&&ultimoTxtPdf))return;
+  const alvo=[...$('#view').querySelectorAll('*')].find(e=>e.children.length===0&&/consegui|escaneada|cancelada/.test(e.textContent));
+  const box=document.createElement('div');box.style.cssText='margin:12px 0 0;display:grid;gap:8px';
+  const vazio=ultimoTxtPdf.replace(/--- página \d+ ---|\s/g,'').length<80;
+  box.innerHTML=vazio?'<p class="small" style="margin:0">Este arquivo não tem texto dentro (parece imagem). Use o PDF original do banco. Se for salvar uma cópia, use o Chrome: Imprimir → Destino "Salvar como PDF".</p>'
+    :'<p class="small" style="margin:0">Quer ajuda para o Planejaí ler esse banco? Copie o texto que o app conseguiu ler e envie para quem cuida do app.</p><div><button class="del" id="cpTxt">Copiar o texto que o app leu</button></div>';
+  if(alvo)alvo.after(box);else $('#view').append(box);
+  const b=box.querySelector('#cpTxt');if(b)b.onclick=async()=>{try{await navigator.clipboard.writeText(ultimoTxtPdf.slice(0,60000));toast('Texto copiado. Agora é só colar na conversa.')}catch(e){
+    const ta=document.createElement('textarea');ta.value=ultimoTxtPdf.slice(0,60000);ta.style.cssText='width:100%;height:160px;font-size:12px';box.append(ta);ta.select();toast('Selecione e copie o texto abaixo.')}};
+};
 
 /* ---------- contas fixas parceladas (IPVA, IPTU, seguro…) ---------- */
 const fixasV1=V.fixas;
