@@ -171,6 +171,7 @@ main#view.in{animation:fade .25s ease}
 .demobar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:var(--sun);color:#3a2a00;padding:10px clamp(16px,3vw,36px);font-size:14px}.demobar button{min-height:38px;padding:6px 14px;font-size:14px}.demobar button:not(.pri){background:rgba(255,255,255,.6);border-color:transparent;color:#3a2a00}
 .sheet{position:fixed;inset:0;background:rgba(6,25,23,.45);z-index:50;display:grid;place-items:end center}
 .sheet[hidden]{display:none}
+#dlg{z-index:70}
 .inPasso{background:var(--soft);border-radius:16px;padding:14px 16px}.inPasso ol{margin:8px 0 0;padding-left:20px;display:grid;gap:4px}.inAviso{margin:10px 0 0;font-size:13px;color:var(--mut)}
 
 .sheet .box{background:var(--bg);width:min(560px,100%);border-radius:24px 24px 0 0;padding:22px;display:grid;gap:12px;animation:up .2s ease}
@@ -700,7 +701,7 @@ async function processar(file){
   let lim=null;if(sampleFn)try{lim=await sampleFn.limits()}catch(e){}
   let r;try{r=await lerPdf2(file,lim?.images?.maxCount||0)}catch(e){imp={st:'erro',msg:e&&e.cancelado?'Importação cancelada. Esse PDF tem senha: envie de novo e digite a senha quando o Planejaí pedir.':'Não consegui abrir esse PDF. Confira se é o arquivo original da fatura, baixado do app ou do site do banco.'};render();return}
   if(!r.imgs.length&&r.txt.replace(/--- página \d+ ---|\s/g,'').length<80){imp={st:'erro',msg:'Esse PDF parece ser uma imagem escaneada e não consegui ler o texto. Tente o PDF baixado direto do app ou site do banco.'};render();return}
-  const local=()=>{const p=parseLocal(r.txt,imp.mes);
+  const local=()=>{const vm=vencDoPdf(r.txt);if(vm&&vm!==imp.mes){imp.mesAntes=imp.mes;imp.mes=vm}const p=parseLocal(r.txt,imp.mes);
     if(!p.itens.length){imp={st:'erro',msg:'Não consegui identificar os lançamentos nesse PDF. Confira se é o PDF original da fatura (baixado do app ou site do banco). Se não der, lance as compras em Lançamentos.'};render();return}
     imp={...imp,st:'revisao',itens:p.itens,total:p.total,nomePdf:'',salvarTotal:!!p.total,local:true};marcarDups();render()};
   if(!sampleFn){if(!r.txt.replace(/--- página \d+ ---|\s/g,'').length){imp={st:'erro',msg:'Esse PDF parece ser uma imagem escaneada. Use o PDF baixado direto do app ou site do banco.'};render();return}local();return}
@@ -1960,6 +1961,99 @@ V.contas=()=>{contasV1();
   const ref=$('#view').querySelector('section.panel[style*="c0392b"]')||[...$('#view').querySelectorAll('p.small')][0];if(ref)ref.after(box);else $('#view').append(box);
   box.querySelectorAll('[data-ir]').forEach(b=>b.onclick=()=>{mes=b.dataset.ir;const i=$('#mes');if(i)i.value=mes;render();scrollTo(0,0)});
 };
+
+/* ---------- conferir fatura: o que foi lançado x valor real ---------- */
+function itensCartaoMes(cid,m){
+  const out=[];
+  for(const [id,p] of Object.entries(S.parc))if(p.card===cid&&parcAtiva(p,m))
+    out.push({col:'parc',id,desc:p.desc,valor:+p.valor||0,cat:p.cat,info:`Parcela ${dif(p.inicio,m)+1}/${p.n} · desde ${ML(p.inicio)}`,obs:p.obs||''});
+  for(const [id,l] of Object.entries(S.lanc))if(l.pago===cid&&l.mes===m)
+    out.push({col:'lanc',id,desc:l.desc,valor:+l.valor||0,cat:l.cat,info:l.data?dataBR(l.data):'À vista',obs:l.obs||''});
+  const chave=x=>Math.round(x.valor*100)+'|'+((x.desc||'').toUpperCase().normalize('NFD').replace(/[^A-Z ]/g,' ').split(/\s+/).find(w=>w.length>=3)||'');
+  const cont={};out.forEach(x=>{x.k=chave(x);cont[x.k]=(cont[x.k]||0)+1});
+  out.forEach(x=>x.dup=cont[x.k]>1);
+  return out.sort((a,b)=>(b.dup-a.dup)||a.k.localeCompare(b.k)||b.valor-a.valor);
+}
+function dataBR(d){return d&&/^\d{4}-\d{2}-\d{2}/.test(d)?d.slice(8,10)+'/'+d.slice(5,7):d||''}
+function abrirConferir(cid){
+  let d=$('#confFat');if(!d){d=document.createElement('div');d.id='confFat';d.className='sheet';document.body.append(d)}
+  const p=P(mes,'c_'+cid)||{};const real=p.valor??null;const itens=itensCartaoMes(cid,mes);
+  const calc=itens.reduce((a,x)=>a+x.valor,0);const dif2=real==null?0:real-calc;const nd=itens.filter(x=>x.dup).length;
+  d.hidden=false;
+  d.innerHTML=`<div class="box" role="dialog" style="max-width:760px;max-height:88vh;overflow:auto">
+    <div class="row" style="justify-content:space-between;align-items:flex-start;gap:12px"><h3 style="font-size:22px;margin:0">Conferir fatura · ${esc(cardNome(cid))} · ${ML(mes)}</h3><button class="del" id="cfX">Fechar</button></div>
+    <div class="row" style="gap:18px;flex-wrap:wrap;margin:6px 0 4px">
+      <div><div class="small">Fatura (valor real)</div><b style="font-size:20px">${real==null?'não informado':R(real)}</b></div>
+      <div><div class="small">Lançado no app</div><b style="font-size:20px">${R(calc)}</b></div>
+      ${real!=null?`<div><div class="small">${dif2<0?'Lançado a mais':'Falta lançar'}</div><b style="font-size:20px;color:${Math.abs(dif2)<0.01?'var(--ok,#0f9d58)':'#c0392b'}">${Math.abs(dif2)<0.01?'✓ confere':R(Math.abs(dif2))}</b></div>`:''}
+    </div>
+    ${nd?`<p style="margin:6px 0;padding:10px 12px;border-radius:12px;background:#fff4e5;color:#7a4b00">⚠ <b>${nd} lançamentos parecem repetidos</b> (mesmo valor e descrição parecida). Normalmente isso acontece quando a mesma fatura foi importada duas vezes ou em meses diferentes. Confira e apague o que estiver sobrando.</p>`:''}
+    ${real!=null&&dif2<-0.01&&!nd?`<p class="small" style="margin:6px 0">Não achei repetidos. A diferença pode ser uma compra lançada no cartão errado, num mês errado, ou um estorno/crédito da fatura que não foi lançado.</p>`:''}
+    <div class="tw" style="margin-top:8px"><table><thead><tr><th>Descrição</th><th>Quando</th><th class="num">Valor</th><th></th></tr></thead><tbody>
+    ${itens.map(x=>`<tr style="${x.dup?'background:#fff4e5':''}"><td><b>${esc(x.desc)}</b>${x.dup?' <span class="small" style="color:#b35c00;font-weight:700">· repetido?</span>':''}<div class="small">${esc(x.cat||'')}${x.obs?' · '+esc(x.obs):''}</div></td><td class="small">${esc(x.info)}</td><td class="num">${R(x.valor)}</td>
+      <td><button class="del" data-cfdel="${x.col}:${x.id}">${x.col==='parc'?'Apagar parcelamento':'Apagar'}</button></td></tr>`).join('')||'<tr><td colspan="4" class="small">Nada lançado neste cartão em '+ML(mes)+'.</td></tr>'}
+    </tbody></table></div>
+    ${real!=null&&dif2<-0.01?`<div style="margin-top:12px;display:grid;gap:6px"><p class="small" style="margin:0">Se a fatura teve um crédito ou estorno, lance a diferença como ajuste para o Início bater com a fatura:</p><div><button class="pri" id="cfAj">Lançar ajuste de ${R(dif2)}</button></div></div>`:''}
+    <div style="margin-top:14px;padding:12px 14px;border-radius:12px;background:var(--soft)"><b>Importou as faturas deste cartão no mês da compra?</b><p class="small" style="margin:4px 0 8px">A fatura conta no mês do <b>vencimento</b>. Se as faturas deste cartão entraram um mês antes (ex.: fechou em dezembro e vence em janeiro, mas foi importada em dezembro), mova tudo o que foi importado deste cartão um mês para frente.</p><button class="del" id="cfMov">Mover importados de ${esc(cardNome(cid))} para o mês seguinte</button></div>
+    <p class="small" style="margin:12px 0 0">"Apagar parcelamento" remove a compra parcelada de todos os meses. Para mudar só o mês de início ou o número de parcelas, edite em Parcelamentos.</p>
+  </div>`;
+  const fechar=()=>{d.hidden=true;d.innerHTML=''};
+  d.onclick=e=>{if(e.target===d)fechar()};
+  d.querySelector('#cfX').onclick=fechar;
+  d.querySelectorAll('[data-cfdel]').forEach(b=>b.onclick=async()=>{const [col,id]=b.dataset.cfdel.split(':');const x=itens.find(i=>i.id===id);
+    const ok=await perguntar(col==='parc'?'Apagar parcelamento?':'Apagar lançamento?',`${x.desc} · ${R(x.valor)}${col==='parc'?' (todas as parcelas, em todos os meses)':''}`,'Apagar');
+    if(!ok)return;await del(col,id);toast('Apagado');render();abrirConferir(cid)});
+  d.querySelector('#cfMov').onclick=async()=>{
+    const nL=Object.values(S.lanc).filter(l=>l.pago===cid&&/Importado da fatura/.test(l.obs||'')).length,nP=Object.values(S.parc).filter(p=>p.card===cid&&/Importado da fatura/.test(p.obs||'')).length;
+    if(!nL&&!nP){toast('Não há nada importado de fatura neste cartão.');return}
+    const ok=await perguntar('Mover para o mês seguinte?',`${nL} compras à vista e ${nP} parcelamentos importados de ${cardNome(cid)} vão andar 1 mês para frente (todas as faturas deste cartão). Lançamentos digitados à mão não mudam.`,'Mover');
+    if(!ok)return;const n=await moverImportados(cid,1);toast(`${n} itens movidos 1 mês para frente`);render();abrirConferir(cid)};
+  const aj=d.querySelector('#cfAj');if(aj)aj.onclick=async()=>{await put('lanc',uid(),{data:mes+'-01',mes,desc:'Ajuste da fatura (crédito/estorno)',cat:'Outros',pago:cid,quem:'',valor:Math.round(dif2*100)/100,obs:'Ajuste para bater com a fatura'});toast('Ajuste lançado');render();abrirConferir(cid)};
+}
+const contasV2=V.contas;
+V.contas=()=>{contasV2();
+  $('#view').querySelectorAll('input[data-f=valor][data-k^="c_"]').forEach(inp=>{const cid=inp.dataset.k.slice(2);
+    const p=P(mes,'c_'+cid)||{};const calc=faturaCalc(cid,mes);const real=p.valor??null;const ruim=real!=null&&Math.abs(real-calc)>0.004;
+    const b=document.createElement('button');b.className='del';b.style.cssText='margin-top:4px;min-height:0;padding:4px 10px;font-size:13px'+(ruim&&real<calc?';color:#c0392b;font-weight:700':'');
+    b.textContent=ruim&&real<calc?'⚠ Conferir':'Conferir';b.onclick=()=>abrirConferir(cid);inp.parentElement.append(b)});
+};
+const painelV3=V.painel;
+V.painel=()=>{painelV3();
+  const ex=cards().map(c=>{const p=P(mes,'c_'+c.id)||{};const calc=faturaCalc(c.id,mes);return {nome:c.nome,dif:p.valor!=null?calc-p.valor:0}}).filter(x=>x.dif>0.5);
+  if(!ex.length)return;const tot=ex.reduce((a,x)=>a+x.dif,0);
+  const al=document.createElement('section');al.className='panel';al.style.cssText='margin:0 0 16px;border-left:4px solid #e67e22';
+  al.innerHTML=`<b>Os gastos de cartão de ${ML(mes)} estão ${R(tot)} acima das faturas.</b><p class="small" style="margin:4px 0 8px">Foi lançado mais do que o valor real em: ${ex.map(x=>`${esc(x.nome)} (${R(x.dif)} a mais)`).join(', ')}. Por isso o Início mostra mais gasto do que as faturas. Quase sempre é compra repetida (fatura importada duas vezes ou no mês errado).</p><button class="pri" id="alConf">Conferir em Contas do mês</button>`;
+  const h=$('#view').querySelector('h1,h2');if(h&&h.nextSibling)h.parentElement.insertBefore(al,h.nextSibling);else $('#view').prepend(al);
+  al.querySelector('#alConf').onclick=()=>{location.hash='contas'};
+};
+
+/* ---------- mês da fatura = mês do vencimento (lido do PDF) ---------- */
+function vencDoPdf(txt){
+  const L=txt.split('\n');
+  for(let i=0;i<L.length;i++){
+    const l=L[i];const m=l.match(/vencimento|vence em|data de vencimento|pagar at[eé]/i);if(!m||/pr[oó]xim/i.test(l))continue;
+    const trecho=[l.slice(m.index),L[i+1]||'',L[i+2]||''].join('  ');
+    const d=trecho.match(/\b(\d{2})[\/.](\d{2})[\/.](\d{4}|\d{2})\b/);if(!d)continue;
+    const mm=+d[2];let yy=+d[3];if(yy<100)yy+=2000;if(mm<1||mm>12||yy<2015||yy>2060)continue;
+    return `${yy}-${String(mm).padStart(2,'0')}`;
+  }
+  return null;
+}
+const importarV4=V.importar;
+V.importar=()=>{importarV4();
+  if(!(typeof imp!=='undefined'&&imp&&imp.st==='revisao'&&imp.mesAntes&&imp.mesAntes!==imp.mes))return;
+  const al=document.createElement('div');al.className='card';al.style.cssText='margin:0 0 12px;border-left:4px solid var(--acc);padding:12px 14px';
+  al.innerHTML=`📅 Usei <b>${ML(imp.mes)}</b> como mês desta fatura, porque é o mês do <b>vencimento</b> (você tinha escolhido ${ML(imp.mesAntes)}). No Planejaí a fatura conta no mês em que é paga. <button class="del" id="mesVolta" style="min-height:0;padding:4px 10px">Manter ${ML(imp.mesAntes)}</button>`;
+  const h=$('#view').querySelector('h1,h2');if(h)h.after(al);else $('#view').prepend(al);
+  al.querySelector('#mesVolta').onclick=()=>{imp.mes=imp.mesAntes;delete imp.mesAntes;marcarDups();render()};
+};
+/* mover tudo que foi importado de um cartão 1 mês para frente */
+async function moverImportados(cid,n){
+  let a=0;
+  for(const [id,l] of Object.entries(S.lanc))if(l.pago===cid&&/Importado da fatura/.test(l.obs||'')){await put('lanc',id,{...l,mes:addM(l.mes,n)});a++}
+  for(const [id,p] of Object.entries(S.parc))if(p.card===cid&&/Importado da fatura/.test(p.obs||'')&&p.inicio){await put('parc',id,{...p,inicio:addM(p.inicio,n)});a++}
+  return a;
+}
 
 /* ---------- app instalável (PWA) ---------- */
 const ehIOS=/iphone|ipad|ipod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
